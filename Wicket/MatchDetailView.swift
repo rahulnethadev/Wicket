@@ -34,26 +34,14 @@ struct MatchDetailView: View {
                     }
                 }
 
-                // 6. Tabs
-                Divider()
-                    .padding(.vertical, 4)
-                tabSection(c, header: h, live: live)
+                // 6. Tabs (not needed once the match is over)
+                if !isFinished(h) {
+                    tabSection(c, header: h, live: live)
+                }
             } else {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.vertical, 20)
             }
 
-            if let id = store.selectedMatchId {
-                Button {
-                    openURL(CricbuzzAPI.webURL(matchId: id))
-                } label: {
-                    HStack(spacing: 5) {
-                        Text("Open on Cricbuzz")
-                        Image(systemName: "arrow.up.right").font(.caption.weight(.semibold))
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-            }
         }
         .padding(12)
     }
@@ -73,12 +61,12 @@ struct MatchDetailView: View {
             .help("All matches")
 
             if let h = store.centre?.matchHeader {
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text("\(h.team1?.name ?? "") vs \(h.team2?.name ?? "")")
-                        .font(.system(size: 13, weight: .bold))
+                        .font(Typo.title)
                         .lineLimit(1)
                     Text([h.matchDescription, h.seriesName].compactMap { $0 }.joined(separator: " · "))
-                        .font(.caption2)
+                        .font(Typo.meta)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -91,7 +79,26 @@ struct MatchDetailView: View {
             } else {
                 Spacer()
             }
+            if let id = store.selectedMatchId {
+                Button {
+                    openURL(CricbuzzAPI.webURL(matchId: id))
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("Cricbuzz")
+                        Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .bold))
+                    }
+                    .font(Typo.metaStrong)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Open on Cricbuzz")
+            }
         }
+    }
+
+    private func isFinished(_ h: MatchHeader) -> Bool {
+        let s = (h.state ?? "").lowercased()
+        return s == "complete" || s == "abandon" || s.contains("no result")
     }
 
     private func isLive(_ h: MatchHeader) -> Bool {
@@ -103,51 +110,40 @@ struct MatchDetailView: View {
 
     private func scoreCard(_ c: MatchCentre, header h: MatchHeader) -> some View {
         let innings = (c.miniscore?.matchScoreDetails?.inningsScoreList ?? []).sorted { $0.inningsId < $1.inningsId }
-        let currentId = innings.last?.inningsId
         let live = isLive(h)
         let chase = live ? Self.chase(c, header: h) : nil
 
-        return VStack(alignment: .leading, spacing: 4) {
-            ForEach(innings, id: \.inningsId) { inn in
-                let batting = live && inn.inningsId == currentId
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(inn.batTeamName ?? "")
-                        .font(.system(size: 13, weight: batting ? .bold : .medium))
-                    if batting {
-                        Image(systemName: "figure.cricket")
-                            .font(.caption2)
-                            .foregroundStyle(.orange)
-                    }
-                    Spacer()
-                    Text(Fmt.score(runs: inn.score, wickets: inn.wickets, declared: inn.isDeclared))
-                        .contentTransition(.numericText(value: Double(inn.score ?? 0)))
-                        .animation(.snappy(duration: 0.35), value: inn.score)
-                        .animation(.snappy(duration: 0.35), value: inn.wickets)
-                        .font(.system(size: batting ? 18 : 14, weight: .bold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(batting || !live ? Color.primary : .secondary)
-                    Text(Fmt.overs(inn.overs))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .frame(minWidth: 30, alignment: .trailing)
-                }
+        return VStack(alignment: .leading, spacing: 8) {
+            let sides = Self.sides(innings, header: h)
+            let battingId = live ? innings.last?.batTeamId : nil
+            let winnerId = live ? nil : Self.winnerId(h)
+            HStack(alignment: .center, spacing: 6) {
+                teamSide(sides.left, trailing: false, batting: battingId != nil && battingId == sides.left.id,
+                         dimmed: Self.isDimmed(sides.left.id, battingId: battingId, winnerId: winnerId))
+                Text("VS")
+                    .font(Typo.metaStrong)
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 2)
+                teamSide(sides.right, trailing: true, batting: battingId != nil && battingId == sides.right.id,
+                         dimmed: Self.isDimmed(sides.right.id, battingId: battingId, winnerId: winnerId))
             }
 
             if let chase {
                 chaseLine(chase, c)
-                    .padding(.top, 4)
             } else if let status = h.status, !status.isEmpty {
                 Text(status)
-                    .font(.caption.weight(.semibold))
+                    .font(Typo.status)
                     .foregroundStyle(live ? Color.orange : .primary)
-                    .padding(.top, 2)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
             }
 
             if let ms = c.miniscore, live {
                 HStack(spacing: 10) {
                     if let crr = ms.currentRunRate, crr > 0 {
-                        HStack(spacing: 3) {
-                            Text("CRR").foregroundStyle(.tertiary)
-                            Text(Fmt.decimal(crr)).fontWeight(.medium).monospacedDigit()
+                        HStack(spacing: 4) {
+                            SectionLabel("CRR")
+                            Text(Fmt.decimal(crr)).font(Typo.bodyStrong.monospacedDigit())
                         }
                     }
                     Spacer(minLength: 0)
@@ -156,15 +152,14 @@ struct MatchDetailView: View {
                 .font(.caption)
             }
         }
-        .padding(10)
-        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
+        .card(padding: 12)
         .overlay {
             // Brief flash after a wicket (red), milestone (green) or result (blue).
             if let kind = store.highlight {
                 let color: Color = kind == .wicket ? .red : kind == .milestone ? .green : .blue
-                RoundedRectangle(cornerRadius: 9)
-                    .fill(color.opacity(0.14))
-                    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(color.opacity(0.7), lineWidth: 1.5))
+                RoundedRectangle(cornerRadius: Card.radius)
+                    .fill(color.opacity(0.12))
+                    .overlay(RoundedRectangle(cornerRadius: Card.radius).strokeBorder(color.opacity(0.7), lineWidth: 1.5))
                     .overlay(alignment: .top) {
                         Text(kind == .wicket ? "WICKET" : kind == .milestone ? "MILESTONE" : "RESULT")
                             .font(.system(size: 9, weight: .heavy))
@@ -181,27 +176,125 @@ struct MatchDetailView: View {
         .animation(.easeInOut(duration: 0.3), value: store.highlight)
     }
 
+    // MARK: Two-sided score header
+
+    struct TeamSide {
+        let id: Int?
+        let shortName: String
+        let innings: [InningsScore]
+    }
+
+    /// Team that batted first on the left, the other on the right.
+    static func sides(_ innings: [InningsScore], header h: MatchHeader) -> (left: TeamSide, right: TeamSide) {
+        let t1 = (h.team1?.id, h.team1?.shortName ?? "")
+        let t2 = (h.team2?.id, h.team2?.shortName ?? "")
+        let (first, second) = innings.first?.batTeamId == t2.0 ? (t2, t1) : (t1, t2)
+        func side(_ t: (Int?, String)) -> TeamSide {
+            TeamSide(id: t.0, shortName: t.1, innings: innings.filter { $0.batTeamId == t.0 })
+        }
+        return (side(first), side(second))
+    }
+
+    /// The winner's team id, read from a status like "South Africa won by 3 wkts".
+    static func winnerId(_ h: MatchHeader) -> Int? {
+        let status = (h.status ?? "").lowercased()
+        guard status.contains(" won") else { return nil }
+        for t in [h.team1, h.team2].compactMap({ $0 }) where status.hasPrefix((t.name ?? "~").lowercased()) {
+            return t.id
+        }
+        return nil
+    }
+
+    /// Live: the fielding side is dimmed. Finished: the losing side is dimmed.
+    static func isDimmed(_ id: Int?, battingId: Int?, winnerId: Int?) -> Bool {
+        if let battingId { return id != battingId }
+        if let winnerId { return id != winnerId }
+        return false
+    }
+
+    private func teamSide(_ side: TeamSide, trailing: Bool, batting: Bool, dimmed: Bool) -> some View {
+        let logo = TeamLogo(imageId: store.imageId(forTeam: side.id), shortName: side.shortName, size: 38)
+            .opacity(dimmed ? 0.75 : 1)
+        let latest = side.innings.last
+        let earlier = side.innings.dropLast()
+
+        let info = VStack(alignment: trailing ? .trailing : .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                if batting && trailing { battingMark }
+                Text(side.shortName)
+                    .font(Typo.team)
+                    .foregroundStyle(.secondary)
+                if batting && !trailing { battingMark }
+            }
+            if let latest {
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    ForEach(Array(earlier), id: \.inningsId) { inn in
+                        Text(Fmt.score(runs: inn.score, wickets: inn.wickets, declared: inn.isDeclared) + " &")
+                            .font(Typo.bodyStrong.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(Fmt.score(runs: latest.score, wickets: latest.wickets, declared: latest.isDeclared))
+                        .font(Typo.score)
+                        .foregroundStyle(dimmed ? Color.secondary : .primary)
+                        .contentTransition(.numericText(value: Double(latest.score ?? 0)))
+                        .animation(.snappy(duration: 0.35), value: latest.score)
+                        .animation(.snappy(duration: 0.35), value: latest.wickets)
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                Text("\(Fmt.overs(latest.overs)) ov")
+                    .font(Typo.meta)
+                    .foregroundStyle(.tertiary)
+            } else {
+                Text("Yet to bat")
+                    .font(Typo.meta)
+                    .foregroundStyle(.tertiary)
+                    .padding(.vertical, 4)
+            }
+        }
+
+        return HStack(spacing: 8) {
+            if trailing {
+                Spacer(minLength: 0)
+                info
+                logo
+            } else {
+                logo
+                info
+                Spacer(minLength: 0)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var battingMark: some View {
+        Image(systemName: "figure.cricket")
+            .font(.system(size: 10))
+            .foregroundStyle(.orange)
+            .help("Batting")
+    }
+
     /// "Need 168 off 90 balls · RRR 11.20"
     private func chaseLine(_ chase: (runs: Int, balls: Int?), _ c: MatchCentre) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text("Need")
-            Text("\(chase.runs)").font(.system(size: 15, weight: .bold, design: .rounded).monospacedDigit())
+            Text("\(chase.runs)").font(Typo.figure)
                 .contentTransition(.numericText(value: Double(chase.runs)))
                 .animation(.snappy(duration: 0.35), value: chase.runs)
             if let b = chase.balls {
                 Text("off")
-                Text("\(b)").font(.system(size: 15, weight: .bold, design: .rounded).monospacedDigit())
+                Text("\(b)").font(Typo.figure)
                 Text(b == 1 ? "ball" : "balls")
             } else {
                 Text(chase.runs == 1 ? "run" : "runs")
             }
             Spacer(minLength: 4)
             if let rrr = c.miniscore?.requiredRunRate, rrr > 0 {
-                Text("RRR").foregroundStyle(.secondary)
-                Text(Fmt.decimal(rrr)).fontWeight(.semibold).monospacedDigit()
+                Text("RRR").font(Typo.metaStrong).foregroundStyle(.secondary)
+                Text(Fmt.decimal(rrr)).font(Typo.bodyStrong.monospacedDigit())
             }
         }
-        .font(.caption.weight(.medium))
+        .font(Typo.detail.weight(.medium))
         .foregroundStyle(.orange)
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
@@ -245,98 +338,88 @@ struct MatchDetailView: View {
     // MARK: 3. Latest over
 
     private func latestOver(_ over: OverInfo) -> some View {
-        HStack(spacing: 4) {
-            Text(over.inProgress ? "Over \(over.number)" : "Over \(over.number)")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 52, alignment: .leading)
-            ForEach(Array(over.balls.enumerated()), id: \.offset) { _, b in
-                BallChip(ball: b)
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                SectionLabel(over.inProgress ? "This over" : "Last over")
+                Text("Ov \(over.number)").font(Typo.meta).foregroundStyle(.tertiary)
             }
-            if over.inProgress {
-                ForEach(0..<max(0, 6 - over.balls.count), id: \.self) { _ in
-                    Circle()
-                        .strokeBorder(Color.primary.opacity(0.15), style: StrokeStyle(lineWidth: 0.75, dash: [2, 2]))
-                        .frame(width: 18, height: 18)
+            .fixedSize()
+            Spacer(minLength: 2)
+            HStack(spacing: 4) {
+                ForEach(Array(over.balls.enumerated()), id: \.offset) { _, b in
+                    BallChip(ball: b, size: 22)
+                }
+                if over.inProgress {
+                    ForEach(0..<max(0, 6 - over.balls.count), id: \.self) { _ in
+                        Circle()
+                            .strokeBorder(Color.primary.opacity(0.18), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
+                            .frame(width: 22, height: 22)
+                    }
                 }
             }
-            Spacer(minLength: 4)
             if let r = over.runs {
-                Text("= \(r)")
-                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(.secondary)
+                Text("\(r)")
+                    .font(Typo.bodyStrong.monospacedDigit())
+                    .frame(minWidth: 18, alignment: .trailing)
+                    .help("Runs this over")
             }
         }
-        .padding(.horizontal, 10)
+        .card(padding: 10)
     }
 
     // MARK: 4–5. Batters and current bowler
 
-    @ViewBuilder
     private func players(_ ms: Miniscore) -> some View {
-        playerBox("Batting", trailing: "R (B)") {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                SectionLabel("Batting")
+                Spacer()
+                SectionLabel("R (B)")
+            }
             ForEach(Array([ms.batsmanStriker, ms.batsmanNonStriker].compactMap { $0 }.enumerated()), id: \.offset) { idx, b in
                 if let name = b.name, !name.isEmpty {
-                    HStack(spacing: 5) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
                         playerName(name, onStrike: idx == 0)
-                        Text("\(b.runs ?? 0)").fontWeight(.semibold)
+                        Text("\(b.runs ?? 0)").font(Typo.figure)
                         Text("(\(b.balls ?? 0))").foregroundStyle(.secondary)
+                            .frame(minWidth: 34, alignment: .trailing)
                     }
                 }
             }
-        }
-
-        if let p = ms.partnerShip, let r = p.runs {
-            HStack(spacing: 4) {
-                Image(systemName: "person.2.fill")
-                    .font(.system(size: 9))
-                Text("Partnership")
-                Text("\(r)").fontWeight(.semibold).foregroundStyle(.primary)
-                Text("(\(p.balls ?? 0))")
+            if let p = ms.partnerShip, let r = p.runs {
+                HStack(spacing: 4) {
+                    Image(systemName: "person.2.fill").font(.system(size: 9))
+                    Text("PARTNERSHIP").font(Typo.label).tracking(Typo.labelTracking)
+                    Text("\(r)").font(Typo.bodyStrong.monospacedDigit()).foregroundStyle(.primary)
+                    Text("(\(p.balls ?? 0))").font(Typo.detail.monospacedDigit())
+                }
+                .foregroundStyle(.secondary)
             }
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 10)
-            .padding(.top, -4)
-        }
 
-        if let bw = ms.bowlerStriker, let name = bw.name, !name.isEmpty {
-            playerBox("Bowling", trailing: "W-R (O)") {
-                HStack(spacing: 5) {
+            if let bw = ms.bowlerStriker, let name = bw.name, !name.isEmpty {
+                Divider().padding(.vertical, 2)
+                HStack {
+                    SectionLabel("Bowling")
+                    Spacer()
+                    SectionLabel("W-R (O)")
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
                     playerName(name, onStrike: true)
-                    Text("\(bw.wickets ?? 0)-\(bw.runs ?? 0)").fontWeight(.semibold)
+                    Text("\(bw.wickets ?? 0)-\(bw.runs ?? 0)").font(Typo.figure)
                     Text("(\(Fmt.overs(bw.overs)))").foregroundStyle(.secondary)
+                        .frame(minWidth: 34, alignment: .trailing)
                 }
             }
         }
-    }
-
-    /// A labelled, boxed group so batting and bowling read as separate blocks.
-    private func playerBox<Content: View>(_ title: String, trailing: String,
-                                          @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                Text(title)
-                Spacer()
-                Text(trailing)
-            }
-            .font(.system(size: 9.5, weight: .semibold))
-            .textCase(.uppercase)
-            .foregroundStyle(.tertiary)
-            content()
-        }
-        .font(.system(size: 12).monospacedDigit())
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
+        .font(Typo.body.monospacedDigit())
+        .card(padding: 12)
     }
 
     private func playerName(_ name: String, onStrike: Bool) -> some View {
         HStack(spacing: 5) {
             Circle()
                 .fill(onStrike ? Color.orange : .clear)
-                .frame(width: 5, height: 5)
+                .frame(width: 6, height: 6)
             Text(name)
                 .fontWeight(onStrike ? .semibold : .regular)
                 .lineLimit(1)
@@ -355,14 +438,14 @@ struct MatchDetailView: View {
                         tab = t
                     } label: {
                         Text(t.rawValue)
-                            .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                            .font(Typo.heading)
                             .foregroundStyle(selected ? Color.primary : .secondary)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 4)
+                            .padding(.vertical, 5)
                             .background {
                                 if selected {
                                     RoundedRectangle(cornerRadius: 6)
-                                        .fill(Color(nsColor: .controlBackgroundColor))
+                                        .fill(Color.white)
                                         .shadow(color: .black.opacity(0.12), radius: 1, y: 0.5)
                                 }
                             }
@@ -372,19 +455,22 @@ struct MatchDetailView: View {
                 }
             }
             .padding(2)
-            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+            .background(Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
 
-            switch tab {
-            case .summary: summary(c, header: h, live: live)
-            case .commentary: commentary(Array(c.recentCommentary.prefix(4)))
+            Group {
+                switch tab {
+                case .summary: summary(c, header: h, live: live)
+                case .commentary: commentary(Array(c.recentCommentary.prefix(3)))
+                }
             }
+            .card(padding: 12)
         }
     }
 
     @ViewBuilder
     private func summary(_ c: MatchCentre, header h: MatchHeader, live: Bool) -> some View {
         let ms = c.miniscore
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 8) {
             if live, let lw = ms?.lastWicket, !lw.isEmpty {
                 infoLine("xmark.circle", "Last wkt", lw.replacingOccurrences(of: "  ", with: " "), tint: .red)
             }
@@ -402,34 +488,42 @@ struct MatchDetailView: View {
     }
 
     private func infoLine(_ symbol: String, _ label: String, _ text: String, tint: Color = .secondary) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: symbol).foregroundStyle(tint).frame(width: 13)
-            Text(label).foregroundStyle(.secondary).frame(width: 70, alignment: .leading)
-            Text(text).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+        HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+            Image(systemName: symbol).font(.system(size: 11)).foregroundStyle(tint).frame(width: 14)
+            Text(label.uppercased())
+                .font(Typo.label)
+                .tracking(Typo.labelTracking)
+                .foregroundStyle(.secondary)
+                .frame(width: 74, alignment: .leading)
+            Text(text)
+                .font(Typo.detail)
+                .lineSpacing(2)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .font(.caption)
     }
 
     @ViewBuilder
     private func commentary(_ items: [Commentary]) -> some View {
         if items.isEmpty {
-            Text("No commentary yet").font(.caption).foregroundStyle(.secondary)
+            Text("No commentary yet").font(Typo.detail).foregroundStyle(.secondary)
         } else {
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: Space.m) {
                 ForEach(items) { item in
-                    HStack(alignment: .top, spacing: 7) {
+                    HStack(alignment: .top, spacing: Space.s) {
                         let ball = Fmt.ball(item.ballMetric)
                         Text(ball.isEmpty ? "•" : ball)
-                            .font(.system(size: 9, weight: .bold).monospacedDigit())
+                            .font(Typo.metaStrong)
                             .foregroundStyle(item.isWicket || item.isBoundary ? Color.white : .secondary)
-                            .frame(width: 32, height: 16)
+                            .frame(width: 36, height: 18)
                             .background(
                                 Capsule().fill(item.isWicket ? Color.red
                                                : item.isBoundary ? Color.green
                                                : Color.primary.opacity(0.07))
                             )
                         Text(item.commText ?? "")
-                            .font(.caption)
+                            .font(Typo.detail)
+                            .lineSpacing(2)
                             .foregroundStyle(ball.isEmpty ? .secondary : .primary)
                             .italic(ball.isEmpty)
                             .lineLimit(3)
@@ -478,6 +572,40 @@ struct OverInfo {
 
 // MARK: - Small components
 
+enum Card {
+    static let radius: CGFloat = 12
+    /// Light grey behind the white cards.
+    static let canvas = Color(red: 0.953, green: 0.953, blue: 0.965)
+}
+
+extension View {
+    /// White card with a soft shadow, lifted off the grey panel.
+    func card(padding: CGFloat = 14) -> some View {
+        self
+            .padding(padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: Card.radius)
+                    .fill(Color.white)
+                    .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
+            )
+            .overlay(RoundedRectangle(cornerRadius: Card.radius).stroke(Color.black.opacity(0.05), lineWidth: 0.5))
+    }
+}
+
+/// Small uppercase heading used at the top of each card.
+struct SectionLabel: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text.uppercased())
+            .font(Typo.label)
+            .tracking(Typo.labelTracking)
+            .foregroundStyle(.secondary)
+    }
+}
+
 struct Tag: View {
     let text: String
     let color: Color
@@ -485,8 +613,9 @@ struct Tag: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 9, weight: .bold))
-            .padding(.horizontal, 5)
+            .font(Typo.metaStrong)
+            .tracking(0.4)
+            .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .foregroundStyle(color)
             .background(filled ? color.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 4))
@@ -497,6 +626,7 @@ struct Tag: View {
 /// One delivery: wicket red, four green, six purple, dot ball as a dot.
 struct BallChip: View {
     let ball: String
+    var size: CGFloat = 18
 
     var body: some View {
         let upper = ball.uppercased()
@@ -507,9 +637,9 @@ struct BallChip: View {
             : upper == "0" ? (.secondary, Color.primary.opacity(0.06))
             : (.primary, Color.primary.opacity(0.1))
         Text(upper == "0" ? "•" : ball)
-            .font(.system(size: ball.count > 2 ? 8 : 10, weight: .bold).monospacedDigit())
+            .font(.system(size: ball.count > 2 ? size * 0.36 : size * 0.46, weight: .bold).monospacedDigit())
             .foregroundStyle(fg)
-            .frame(minWidth: 18, minHeight: 18)
+            .frame(minWidth: size, minHeight: size)
             .padding(.horizontal, ball.count > 2 ? 2 : 0)
             .background(bg, in: Capsule())
     }

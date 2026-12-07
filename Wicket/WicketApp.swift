@@ -4,6 +4,10 @@ import SwiftUI
 struct WicketApp: App {
     @State private var store = ScoreStore()
 
+    init() {
+        Typo.registerFonts()
+    }
+
     var body: some Scene {
         MenuBarExtra {
             MenuContentView()

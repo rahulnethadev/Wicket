@@ -23,6 +23,7 @@ struct MatchInfo: Decodable, Sendable {
     let matchDesc: String?
     let matchFormat: String?
     let startDate: FlexibleInt?
+    let endDate: FlexibleInt?
     let state: String?
     let status: String?
     let shortStatus: String?
@@ -40,6 +41,10 @@ struct MatchInfo: Decodable, Sendable {
     var isUpcoming: Bool {
         let s = (state ?? "").lowercased()
         return s == "preview" || s == "upcoming" || s == "toss"
+    }
+
+    var endDateValue: Date? {
+        endDate.map { Date(timeIntervalSince1970: TimeInterval($0.value) / 1000) }
     }
 
     var startDateValue: Date? {
@@ -67,6 +72,7 @@ struct Team: Decodable, Sendable {
     let teamId: Int
     let teamName: String
     let teamSName: String
+    let imageId: Int?
 }
 
 struct Venue: Decodable, Sendable {
@@ -120,6 +126,15 @@ struct WinProbability: Decodable, Sendable {
 
 struct MatchHeader: Decodable, Sendable {
     let matchId: Int
+    let matchStartTimestamp: FlexibleInt?
+    let matchCompleteTimestamp: FlexibleInt?
+
+    var startDate: Date? {
+        matchStartTimestamp.map { Date(timeIntervalSince1970: TimeInterval($0.value) / 1000) }
+    }
+    var completeDate: Date? {
+        matchCompleteTimestamp.map { Date(timeIntervalSince1970: TimeInterval($0.value) / 1000) }
+    }
     let matchDescription: String?
     let matchFormat: String?
     let state: String?

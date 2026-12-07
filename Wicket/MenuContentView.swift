@@ -3,6 +3,7 @@ import SwiftUI
 struct MenuContentView: View {
     @Environment(ScoreStore.self) private var store
     @State private var showingList = false
+    @State private var detailHeight: CGFloat = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -13,7 +14,16 @@ struct MenuContentView: View {
                         showingList = false
                     }
                 } else {
-                    MatchDetailView(onChangeMatch: { showingList = true })
+                    // Scrolls inside the panel once it would pass ~58% of the screen.
+                    ScrollView {
+                        MatchDetailView(onChangeMatch: { showingList = true })
+                            .background(GeometryReader { geo in
+                                Color.clear.preference(key: HeightKey.self, value: geo.size.height)
+                            })
+                    }
+                    .onPreferenceChange(HeightKey.self) { detailHeight = $0 }
+                    .frame(height: min(max(detailHeight, 120), Panel.maxHeight - Panel.footerHeight))
+                    .scrollIndicators(.automatic)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -22,7 +32,20 @@ struct MenuContentView: View {
             FooterView(showingList: $showingList)
         }
         .frame(width: 360)
+        // Solid white panel instead of the default translucent menu material.
+        .background(Card.canvas)
+        .environment(\.colorScheme, .light)
     }
+}
+
+/// Keeps the panel to roughly half the screen.
+enum Panel {
+    /// ~58% of the usable screen height (below the menu bar, above the Dock).
+    static var maxHeight: CGFloat {
+        let screen = NSScreen.main?.visibleFrame.height ?? 900
+        return (screen * 0.58).rounded()
+    }
+    static let footerHeight: CGFloat = 44
 }
 
 // MARK: - Match list
@@ -63,13 +86,8 @@ struct MatchListView: View {
     @State private var tab: MatchTab?
     @State private var contentHeight: CGFloat = 0
 
-    private var currentTab: MatchTab {
-        if let tab { return tab }
-        // Default: the tab holding the selected match, else Live if anything is on.
-        if let sel = store.selectedHomeMatch,
-           let t = MatchTab.allCases.first(where: { $0.contains(sel.matchInfo) }) { return t }
-        return count(.live) > 0 ? .live : (count(.upcoming) > 0 ? .upcoming : .completed)
-    }
+    /// Always opens on Live; your tab choice holds until the list is closed.
+    private var currentTab: MatchTab { tab ?? .live }
 
     private func count(_ t: MatchTab) -> Int {
         store.matches.filter { t.contains($0.matchInfo) }.count
@@ -81,9 +99,11 @@ struct MatchListView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "cricket.ball.fill")
+                    .font(.system(size: 15))
                     .foregroundStyle(.tint)
-                Text("Wicket")
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                Text("WICKET")
+                    .font(.system(size: 26, weight: .medium).width(.compressed))
+                    .tracking(0.5)
                 Spacer()
                 if store.isLoading { ProgressView().controlSize(.mini) }
             }
@@ -117,7 +137,7 @@ struct MatchListView: View {
                 .onPreferenceChange(HeightKey.self) { contentHeight = $0 }
                 // A ScrollView has no ideal height inside a MenuBarExtra window,
                 // so size it to its measured content, capped.
-                .frame(height: min(max(contentHeight, 60), 460))
+                .frame(height: min(max(contentHeight, 60), min(460, Panel.maxHeight - Panel.footerHeight - 110)))
                 .scrollIndicators(.automatic)
             }
         }
@@ -162,18 +182,19 @@ struct MatchListView: View {
             if group.isFavourite {
                 Image(systemName: "star.fill").foregroundStyle(.yellow)
             }
-            Text(group.title)
+            Text(group.title.uppercased())
+                .tracking(Typo.labelTracking)
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 4)
             if group.matches.count > 1 {
-                Text("\(group.matches.count)").monospacedDigit()
+                Text("\(group.matches.count)")
             }
         }
-        .font(.system(size: 11, weight: .semibold))
+        .font(Typo.label)
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 2)
-        .padding(.top, 6)
+        .padding(.horizontal, Space.xs)
+        .padding(.top, Space.s)
     }
 
     private var tabBar: some View {
@@ -192,16 +213,16 @@ struct MatchListView: View {
                         Text(t.rawValue)
                         if n > 0 {
                             Text("\(n)")
-                                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                                .font(Typo.meta)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
                                 .background(Color.primary.opacity(selected ? 0.1 : 0.07), in: Capsule())
                         }
                     }
-                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                    .font(Typo.heading)
                     .foregroundStyle(selected ? Color.primary : .secondary)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5)
+                    .padding(.vertical, 6)
                     .background {
                         if selected {
                             RoundedRectangle(cornerRadius: 6)
@@ -254,17 +275,17 @@ struct MatchCard: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: Space.s) {
                 HStack(spacing: 6) {
-                    Text(info.matchFormat.map { $0 == "TEST" ? "Test" : $0 } ?? "")
-                        .font(.system(size: 9, weight: .bold))
-                        .padding(.horizontal, 4)
+                    Text(info.matchFormat.map { $0 == "TEST" ? "TEST" : $0 } ?? "")
+                        .font(Typo.metaStrong)
+                        .padding(.horizontal, 5)
                         .padding(.vertical, 1)
                         .overlay(RoundedRectangle(cornerRadius: 3).stroke(.secondary.opacity(0.5), lineWidth: 0.5))
                         .foregroundStyle(.secondary)
                     Text((showSeries ? [info.matchDesc, info.seriesName] : [info.matchDesc])
                             .compactMap { $0 }.joined(separator: " · "))
-                        .font(.caption)
+                        .font(Typo.meta)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer(minLength: 0)
@@ -287,7 +308,8 @@ struct MatchCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 10)
-                    .fill(Color.primary.opacity(hovering ? 0.08 : 0.04))
+                    .fill(Color.white)
+                    .shadow(color: .black.opacity(hovering ? 0.1 : 0.06), radius: hovering ? 5 : 3, y: 1)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 10)
@@ -316,6 +338,8 @@ struct MatchCard: View {
         let emphasised = isWinner(team) || isBatting(team)
 
         return HStack(spacing: 6) {
+            TeamLogo(imageId: team.imageId, shortName: team.teamSName, size: 18)
+                .opacity(dim ? 0.6 : 1)
             Text(team.teamName)
                 .font(.system(size: 13, weight: emphasised ? .semibold : .regular))
                 .lineLimit(1)
@@ -343,7 +367,7 @@ struct MatchCard: View {
                     .font(.system(size: 13, weight: emphasised ? .semibold : .regular).monospacedDigit())
                 if let last = innings.last, innings.count == 1 {
                     Text(Fmt.overs(last.overs) + " ov")
-                        .font(.caption.monospacedDigit())
+                        .font(Typo.meta)
                         .foregroundStyle(.secondary)
                         .frame(minWidth: 38, alignment: .trailing)
                 }
@@ -362,11 +386,11 @@ struct MatchCard: View {
                 Text(d, style: .relative)
                     .foregroundStyle(.tertiary)
             }
-            .font(.caption)
+            .font(Typo.detail)
             .foregroundStyle(.secondary)
         } else if let status = info.status, !status.isEmpty {
             Text(status)
-                .font(.caption.weight(info.isLive ? .medium : .regular))
+                .font(Typo.detail.weight(info.isLive ? .medium : .regular))
                 .foregroundStyle(info.isLive ? Color.orange : .secondary)
                 .lineLimit(1)
         }
@@ -400,13 +424,13 @@ struct FooterView: View {
                     Text(store.lastSuccess.map { "Out of date · \($0.formatted(date: .omitted, time: .shortened))" }
                          ?? (store.lastError ?? "Out of date"))
                 }
-                .font(.caption)
+                .font(Typo.meta)
                 .foregroundStyle(.orange)
                 .lineLimit(1)
                 .help("Couldn't reach Cricbuzz. The score shown may be old.")
             } else if let t = store.lastSuccess {
-                Text("Updated \(t.formatted(date: .omitted, time: .standard))")
-                    .font(.caption).foregroundStyle(.secondary)
+                Text("Updated \(t.formatted(date: .omitted, time: .shortened))")
+                    .font(Typo.meta).foregroundStyle(.secondary)
             }
             Button {
                 store.alertsEnabled.toggle()

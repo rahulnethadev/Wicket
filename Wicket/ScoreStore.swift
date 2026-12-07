@@ -95,7 +95,7 @@ final class ScoreStore {
         didSet {
             favouriteTeam.save()
             autoSwitched.removeAll()
-            autoSelectFavourite()
+            autoAdvance()
         }
     }
 
@@ -103,6 +103,8 @@ final class ScoreStore {
         didSet {
             UserDefaults.standard.set(selectedMatchId, forKey: "selectedMatchId")
             if oldValue != selectedMatchId {
+                selectedAt = .now
+                UserDefaults.standard.set(selectedAt, forKey: "selectedAt")
                 centre = nil
                 Task { await refresh() }
             }
@@ -113,6 +115,8 @@ final class ScoreStore {
     private var flashTask: Task<Void, Never>?
     private var lastListFetch: Date?
     private var autoSwitched: Set<Int> = []
+    /// When the current match was chosen; a finished match stays at least 6 h after this.
+    private var selectedAt: Date? = UserDefaults.standard.object(forKey: "selectedAt") as? Date
 
     init() {
         selectedMatchId = UserDefaults.standard.object(forKey: "selectedMatchId") as? Int
@@ -147,6 +151,16 @@ final class ScoreStore {
         guard selectedMatchId != nil, let lastSuccess else { return lastError != nil && selectedMatchId != nil }
         let limit = max(90, 3 * Double(nextInterval.components.seconds))
         return Date.now.timeIntervalSince(lastSuccess) > limit
+    }
+
+    /// Logo image for a team, looked up from the match list (the match feed itself has none).
+    func imageId(forTeam id: Int?) -> Int? {
+        guard let id else { return nil }
+        for m in matches {
+            if m.matchInfo.team1.teamId == id { return m.matchInfo.team1.imageId }
+            if m.matchInfo.team2.teamId == id { return m.matchInfo.team2.imageId }
+        }
+        return nil
     }
 
     /// Teams in the current match list, for the favourite-team picker.
@@ -203,7 +217,7 @@ final class ScoreStore {
             lastError = selectedMatchId != nil ? "Couldn't load match" : "Couldn't load matches"
         }
         lastUpdated = .now
-        autoSelectFavourite()
+        autoAdvance()
     }
 
     /// Full list first; the homepage feed if that page can't be read.
@@ -221,18 +235,25 @@ final class ScoreStore {
         return try await CricbuzzAPI.matchCentre(id: id)
     }
 
-    /// Switch to the favourite team's live match, once per match, and only if the
-    /// match being shown isn't itself live (so a choice you made is never overridden).
-    private func autoSelectFavourite() {
-        guard let fav = favouriteTeam,
-              let m = matches.first(where: {
-                  $0.matchInfo.isLive && [$0.matchInfo.team1.teamId, $0.matchInfo.team2.teamId].contains(fav.id)
-              }),
-              m.id != selectedMatchId, !autoSwitched.contains(m.id)
-        else { return }
-        if let current = selectedHomeMatch, current.matchInfo.isLive { return }
-        autoSwitched.insert(m.id)
-        selectedMatchId = m.id
+    /// Moves to the favourite team's live match, or off a match that finished a while ago.
+    private func autoAdvance() {
+        let decision = AutoSelect.decide(.init(
+            selectedId: selectedMatchId,
+            selectedAt: selectedAt,
+            header: centre?.matchHeader,
+            matches: matches,
+            favourite: favouriteTeam,
+            alreadySwitched: autoSwitched,
+            now: .now))
+        switch decision {
+        case .keep:
+            break
+        case .select(let id):
+            autoSwitched.insert(id)
+            selectedMatchId = id
+        case .clear:
+            selectedMatchId = nil
+        }
     }
 
     private func highlightEvent(_ alerts: [MatchAlert]) {
@@ -279,11 +300,12 @@ final class ScoreStore {
         let innings = c.miniscore?.matchScoreDetails?.inningsScoreList ?? []
 
         guard let current = innings.max(by: { $0.inningsId < $1.inningsId }) else {
+            if let start = h.startDate, start > .now { return "\(t1) v \(t2) · \(startText(start))" }
             return "\(t1) v \(t2)"
         }
         let state = (h.state ?? "").lowercased()
         if state == "complete" || state == "abandon" {
-            return "\(t1) v \(t2) · \(shorten(h.status))"
+            return "\(trophy(h.status))\(t1) v \(t2) · \(shorten(h.status))"
         }
 
         var parts = ["\(current.batTeamName ?? "") \(Fmt.score(runs: current.score, wickets: current.wickets)) (\(Fmt.overs(current.overs)))"]
@@ -306,13 +328,35 @@ final class ScoreStore {
 
     private static func title(from m: HomeMatch) -> String {
         let i = m.matchInfo
-        if i.isUpcoming { return "\(i.team1.teamSName) v \(i.team2.teamSName)" }
-        if !i.isLive { return "\(i.team1.teamSName) v \(i.team2.teamSName) · \(shorten(i.shortStatus ?? i.status))" }
+        if i.isUpcoming {
+            let teams = "\(i.team1.teamSName) v \(i.team2.teamSName)"
+            if let start = i.startDateValue, start > .now { return "\(teams) · \(startText(start))" }
+            return teams
+        }
+        if !i.isLive {
+            return "\(trophy(i.status))\(i.team1.teamSName) v \(i.team2.teamSName) · \(shorten(i.shortStatus ?? i.status))"
+        }
 
         let battingFirst = i.currBatTeamId == i.team2.teamId
         let bat = battingFirst ? (i.team2, m.matchScore?.team2Score) : (i.team1, m.matchScore?.team1Score)
         guard let inn = bat.1?.all.last else { return "\(i.team1.teamSName) v \(i.team2.teamSName)" }
         return "\(bat.0.teamSName) \(Fmt.score(runs: inn.runs, wickets: inn.wickets)) (\(Fmt.overs(inn.overs)))"
+    }
+
+    /// "2:30 PM" today, "Tue 2:30 PM" this week, "12 Dec" further out.
+    static func startText(_ d: Date, now: Date = .now) -> String {
+        let time = d.formatted(date: .omitted, time: .shortened)
+        let cal = Calendar.current
+        if cal.isDate(d, inSameDayAs: now) { return time }
+        if d.timeIntervalSince(now) < 6 * 24 * 3600 {
+            return "\(d.formatted(.dateTime.weekday(.abbreviated))) \(time)"
+        }
+        return d.formatted(.dateTime.day().month(.abbreviated))
+    }
+
+    /// "🏆 " when the status names a winner; nothing for abandoned or no-result matches.
+    private static func trophy(_ status: String?) -> String {
+        (status ?? "").lowercased().contains(" won") ? "🏆 " : ""
     }
 
     /// "Najmul Hossain Shanto" → "Shanto"
